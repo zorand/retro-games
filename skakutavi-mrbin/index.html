@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <!--
   Skakutavi Mrbin — KRC Games, 1993 / 2026
-  https://github.com/zorand/skakutavi-mrbin
+  https://github.com/zorand/retro-games
 
   MIT License
 
@@ -424,6 +424,7 @@ const levelend = s => s.y === LINE0 - 32;
 
 function setup(newlevel) {
   level = newlevel; if (level > MAXLEVEL) level = 1;
+  if (typeof setTune === 'function') setTune(level);   // each level gets its tune, from the top
   jack = { x: MAXX / 2 - 16, y: JBOT, what: STAND, sprite: stand };
   draw_jack(jack.x, jack.y, stand);
   jumpflag = fallflag = knockedflag = hitflag = FALSE;
@@ -653,62 +654,306 @@ function enemySound(kind, v) {
   if (!sfxOn || !AC || !sfxBus || AC.state !== 'running') return;
   try { ENEMY_SFX[kind](AC.currentTime + 0.01, v); } catch (e) {}
 }
-// ===== Music: original YM2149-style tune (KRC 2026), 3 voices + noise drums, 16-bar loop =====
-const BPM = 144, S16 = 60 / BPM / 4;
-const midi = n => { const m = /^([A-G])(#?)(\d)$/.exec(n); return 12 * (+m[3] + 1) + 'C D EF G A B'.indexOf(m[1]) + (m[2] ? 1 : 0); };
+// ===== Music: YM2149-style tunes, 3 voices + noise drums. One tune per level, rotating: =====
+// tune = TUNES[(level - 1) % TUNES.length]: level 1 Užičko kolo, 2 Marš na Drinu, 3-5 the KRC tunes, then repeat.
+const midi = n => { const m = /^([A-G])([#b]?)(\d)$/.exec(n); return 12 * (+m[3] + 1) + 'C D EF G A B'.indexOf(m[1]) + (m[2] === '#' ? 1 : m[2] === 'b' ? -1 : 0); };
 const hz = m => 440 * Math.pow(2, (m - 69) / 12);
-// chords per bar: [root (bass octave 2), quality]
-const CHORDS = [['A',0],['F',1],['C',1],['G',1], ['A',0],['F',1],['E',1],['E',1],
-                ['C',1],['G',1],['A',0],['E',0], ['F',1],['C',1],['D',0],['E',1]];
-// lead: per bar, [note | '-', length in 16ths]; every bar sums to 16
-const LEAD = [
-  [['E5',2],['E5',1],['D5',1],['C5',2],['D5',2],['E5',4],['A4',2],['C5',2]],
-  [['F5',2],['E5',1],['D5',1],['C5',2],['A4',2],['C5',4],['-',2],['A4',2]],
-  [['G4',2],['C5',2],['E5',2],['G5',2],['F5',1],['E5',1],['D5',2],['E5',4]],
-  [['D5',2],['B4',2],['G4',2],['B4',2],['D5',6],['-',2]],
-  [['E5',2],['A5',2],['G5',1],['E5',1],['D5',2],['C5',2],['D5',2],['E5',4]],
-  [['F5',2],['A5',2],['G5',2],['F5',2],['E5',2],['D5',2],['C5',4]],
-  [['B4',2],['D5',2],['E5',2],['G#5',2],['B5',4],['A5',1],['G#5',1],['E5',2]],
-  [['E5',8],['-',4],['E4',2],['G#4',2]],
-  [['C5',2],['-',1],['C5',1],['E5',2],['G5',2],['A5',2],['G5',2],['E5',4]],
-  [['D5',2],['-',1],['D5',1],['G5',2],['B5',2],['A5',2],['G5',2],['D5',4]],
-  [['C6',4],['B5',2],['A5',2],['E5',4],['C5',2],['E5',2]],
-  [['B4',4],['D5',2],['E5',2],['G5',4],['F#5',2],['E5',2]],
-  [['A5',2],['A5',1],['G5',1],['F5',2],['A5',2],['C6',4],['A5',4]],
-  [['G5',2],['G5',1],['F5',1],['E5',2],['G5',2],['C6',4],['G5',4]],
-  [['F5',2],['E5',2],['D5',2],['F5',2],['A5',2],['F5',2],['D5',2],['F5',2]],
-  [['E5',2],['F5',1],['E5',1],['D5',2],['B4',2],['G#4',4],['B4',4]],
+// Each tune: bpm; chords per bar [root, major?]; lead per bar [[note|'-', 16ths], ...] summing to 16;
+// bass: 16 steps of semitone offsets above the root (null = rest); drums: 16 chars k=kick s=snare h=hat .=none
+// Marš na Drinu, bar numbers of the piano score in playing order (repeats and endings written out)
+const ORDER = (() => {
+  const r = (a, b) => Array.from({ length: b - a + 1 }, (_, i) => a + i);
+  const strain = [...r(138, 145), ...r(138, 143), 146, 147];   // closing strain, 1st and 2nd ending
+  return [136, 137, ...strain,                                  // opening: end of the march, played once
+          ...r(65, 100), ...r(101, 137), ...strain];            // then trio twice + strain, looped
+})();
+const TUNES = [
+  { name: 'Užičko kolo (traditional)', bpm: 150,
+    // Traditional Serbian kolo, after a simplified 4/4 score. Written as 2/4 halves of 8 sixteenths.
+    // Form: A (bars 1-4) ×2, B (5-12), C (13-16) ×2, B (17-24).
+    half: [
+      [['B4',2],['D5',2],['C#5',2],['D5',2]],
+      [['E5',2],['D5',2],['C#5',2],['D5',2]],
+      [['F4',2],['A4',2],['F4',2],['A4',2]],
+      [['B4',4],['B4',2],['A4',2]],
+      [['F4',2],['A4',2],['F4',2],['A4',2]],
+      [['B4',4],['B4',2],['A4',2]],
+      [['F4',2],['A4',2],['F4',2],['A4',2]],
+      [['A4',4],['G4',2],['G4',2]],
+      [['B4',2],['D5',2],['C#5',2],['D5',2]],
+      [['E5',2],['D5',2],['C#5',2],['D5',2]],
+      [['F4',2],['A4',2],['F4',2],['A4',2]],
+      [['B4',4],['B4',2],['A4',2]],
+      [['F4',2],['A4',2],['F4',2],['A4',2]],
+      [['B4',4],['B4',2],['A4',2]],
+      [['F4',2],['A4',2],['F4',2],['A4',2]],
+      [['A4',4],['G4',2],['G4',2]],
+      [['B4',4],['C5',2],['B4',2]],
+      [['B4',4],['C5',2],['B4',2]],
+      [['B4',4],['C5',2],['B4',2]],
+      [['A4',6],['G4',2]],
+      [['B4',4],['C5',2],['B4',2]],
+      [['C5',2],['B4',2],['A4',2],['G4',2]],
+      [['A4',8]],
+      [['D5',2],['C5',2],['B4',2],['A4',2]],
+      [['B4',4],['C5',2],['B4',2]],
+      [['B4',4],['C5',2],['B4',2]],
+      [['B4',4],['C5',2],['B4',2]],
+      [['A4',6],['G4',2]],
+      [['B4',4],['C5',2],['B4',2]],
+      [['C5',2],['B4',2],['A4',2],['G4',2]],
+      [['A4',8]],
+      [['A4',4],['A4',4]],
+      [['C5',2],['F4',2],['C5',2],['D5',2]],
+      [['E5',2],['F5',2],['E5',2],['D5',2]],
+      [['E5',8]],
+      [['E5',8]],
+      [['G5',2],['F5',2],['F5',2],['E5',2]],
+      [['F5',2],['E5',2],['D5',2],['C5',2]],
+      [['D5',8]],
+      [['D5',8]],
+      [['C5',2],['F4',2],['C5',2],['D5',2]],
+      [['E5',2],['F5',2],['E5',2],['D5',2]],
+      [['E5',8]],
+      [['E5',8]],
+      [['G5',2],['F5',2],['F5',2],['E5',2]],
+      [['F5',2],['E5',2],['D5',2],['C5',2]],
+      [['D5',8]],
+      [['D5',8]],
+      [['B4',4],['C5',2],['B4',2]],
+      [['B4',4],['C5',2],['B4',2]],
+      [['B4',4],['C5',2],['B4',2]],
+      [['A4',6],['G4',2]],
+      [['B4',4],['C5',2],['B4',2]],
+      [['C5',2],['B4',2],['A4',2],['G4',2]],
+      [['A4',8]],
+      [['D5',2],['C5',2],['B4',2],['A4',2]],
+      [['B4',4],['C5',2],['B4',2]],
+      [['B4',4],['C5',2],['B4',2]],
+      [['B4',4],['C5',2],['B4',2]],
+      [['A4',6],['G4',2]],
+      [['B4',4],['C5',2],['B4',2]],
+      [['C5',2],['B4',2],['A4',2],['G4',2]],
+      [['A4',8]],
+      [['A4',4],['A4',4]]],
+    halfChords: [['G',1],['G',1],['D',0],['D',0],['D',0],['D',0],['G',1],['G',1],['G',1],['G',1],['D',0],['D',0],['D',0],['D',0],['G',1],['G',1],['G',1],['G',1],['G',1],['G',1],['G',1],['G',1],['D','7'],['D','7'],['G',1],['G',1],['G',1],['G',1],['G',1],['G',1],['A',0],['A',0],['F',1],['F',1],['C',1],['C',1],['G','7'],['G','7'],['G',1],['G',1],['F',1],['F',1],['C',1],['C',1],['G','7'],['G','7'],['G',1],['G',1],['G',1],['G',1],['G',1],['G',1],['G',1],['G',1],['D','7'],['D','7'],['G',1],['G',1],['G',1],['G',1],['G',1],['G',1],['A',0],['A',0]],
+    bass: [0,null,7,null,0,null,7,null,0,null,7,null,0,null,7,null],
+    drums: 'k.h.s.h.k.h.s.h.' },
+  { name: 'Marš na Drinu (Binički, 1914)', bpm: 160, loopFromHalf: 18,
+    // Stanislav Binički, 1914 (public domain), after Milan Vukajlović's piano transcription.
+    // Written in 2/4: 'half' lists 2/4 bars (8 sixteenths each; 4/3 = an eighth-note triplet).
+    // Opens with bars 136-147 once, then loops the trio and strain (bars 65-147); the C minor intro and theme (1-25) are kept below but not played.
+    half: (() => {
+      const t = 4 / 3, H = {
+        // --- intro & theme, C minor
+        1: [['C4',2],['Eb4',1],['D4',1],['Eb4',2],['C4',2]],
+        2: [['Ab4',2],['G4',2],['F#4',2],['G4',2]],
+        3: [['Eb6',2],['Eb6',1],['Eb6',1],['Eb6',2],['Eb6',2]],
+        4: [['D6',2],['-',2],['F#4',1],['G4',1],['C5',1],['Eb5',1]],
+        5: [['G5',4],['F5',4]],
+        6: [['Eb5',2],['F5',1],['Eb5',1],['D5',2],['C5',2]],
+        7: [['B4',2],['D5',1],['C5',1],['B4',2],['Ab4',2]],
+        8: [['G4',1],['G4',1],['A4',1],['B4',1],['C5',1],['D5',1],['Eb5',1],['F#5',1]],
+        9: [['G5',1],['C5',1],['Eb5',1],['G5',1],['F#5',4]],
+        11: [['G5',2],['G5',1],['F#5',1],['Eb5',1],['D5',1],['Eb5',1],['F5',1]],
+        12: [['Eb5',1],['D5',1],['C5',1],['B4',1],['C5',4]],
+        13: [['D5',2],['D5',4],['Eb5',2]],
+        14: [['D5',2],['D5',4],['D5',2]],
+        15: [['G5',2],['Ab5',2],['G5',2],['F#5',2]],
+        16: [['G5',2],['G6',1],['G6',1],['G6',2],['G6',2]],
+        17: [['G6',1],['C6',1],['Eb6',1],['G6',1],['F#6',4]],
+        19: [['G6',2],['G6',1],['F#6',1],['Eb6',1],['D6',1],['Eb6',1],['F6',1]],
+        20: [['Eb6',1],['D6',1],['C6',1],['B5',1],['C6',4]],
+        21: [['D6',2],['D6',1],['Eb6',1],['F6',2],['Eb6',2]],
+        22: [['D6',2],['C6',2],['B5',2],['Ab5',2]],
+        23: [['G5',1],['G6',1],['F#6',1],['G6',1],['F6',1],['Eb6',1],['D6',1],['Eb6',1]],
+        24: [['C6',2],['-',2],['F#4',1],['G4',1],['C5',1],['Eb5',1]],
+        25: [['C6',1],['-',1],['C5',1],['C5',1],['C5',2],['-',2]],
+        // --- trio, A♭ major (the sung part)
+        65: [['Ab5',2],['-',2],['Ab4',t],['Ab4',t],['Ab4',t]],
+        66: [['Ab4',2],['-',2],['Ab4',2],['-',2]],
+        69: [['C5',8]], 70: [['-',8]],                    // C held two bars ('-' after a held note = keep holding)
+        71: [['Eb5',8]], 72: [['-',8]],
+        73: [['F5',2],['Eb5',2],['D5',2],['Eb5',2]],
+        74: [['Db5',2],['C5',6]],                          // D♭: the ♮ of bar 73 doesn't carry over the barline
+        77: [['F5',8]], 78: [['Eb5',8]],
+        79: [['D5',2],['Eb5',2],['F5',2],['Eb5',2]],
+        84: [['-',6],['Db5',1],['Db5',1]],
+        85: [['Db5',2],['Ab4',2],['Db5',2],['Eb5',2]],
+        86: [['F5',8]],
+        87: [['F5',2],['Eb5',2],['F5',2],['Gb5',2]],
+        88: [['Ab5',2],['Gb5',2],['F5',2],['Eb5',2]],
+        89: [['F5',8]],
+        93: [['F5',6],['Eb5',2]],
+        94: [['F5',t],['Eb5',t],['D5',t],['Cb5',4]],
+        95: [['D5',2],['Eb5',2],['F5',2],['Eb5',2]],
+        96: [['Eb5',2],['D5',2],['Cb5',2],['Bb4',2]],
+        97: [['Bb4',4],['Bb5',1],['Bb5',1],['Bb5',2]],
+        98: [['Bb4',2],['Bb5',1],['Bb5',1],['Bb5',2],['Bb5',1],['Bb5',1]],
+        99: [['Bb5',2],['Bb5',1],['Bb5',1],['Bb5',2],['-',2]],
+        100: [['-',t],['Bb5',t],['Bb5',t],['Bb5',t],['Bb5',t],['Bb5',t]],
+        117: [['Eb5',8]],
+        118: [['Eb5',2],['Db4',2],['C4',4]],
+        119: [['F4',2],['Eb4',2],['Eb4',2],['Eb4',2]],
+        120: [['Db4',2],['C4',2],['-',2],['Db5',1],['Db5',1]],
+        122: [['F5',4],['Ab4',2],['Db5',1],['Eb5',1]],
+        126: [['F5',2],['Bb4',2],['Ab4',2],['Gb4',2]],
+        128: [['Eb5',2],['Gb4',2],['F4',2],['Eb4',2]],
+        137: [['Bb5',2],['Eb5',1],['Eb5',1],['D5',1],['Eb5',1],['F5',1],['G5',1]],
+        // --- strain
+        138: [['Ab5',2],['Eb5',2],['Ab5',2],['Eb5',2]],
+        139: [['D5',1],['Eb5',1],['F5',1],['Eb5',1],['Db5',2],['C5',2]],
+        140: [['D5',1],['Eb5',1],['F5',1],['Eb5',1],['Eb5',1],['Db5',1],['Db5',1],['C5',1]],
+        141: [['Eb5',4],['Eb5',4]],
+        144: [['D5',1],['Eb5',1],['F5',1],['Eb5',1],['Db5',1],['Cb5',1],['Cb5',1],['Bb4',1]],
+        145: [['Bb4',2],['Eb5',1],['Eb5',1],['D5',1],['Eb5',1],['F5',1],['G5',1]],
+        146: [['D5',1],['Eb5',1],['F5',1],['Eb5',1],['D5',1],['Eb5',1],['F5',1],['G5',1]],
+        147: [['Ab5',2],['Ab5',1],['Ab5',1],['Ab5',2],['-',2]],
+      };
+      const same = { 10:9, 18:17, 67:65, 68:66, 75:71, 76:72, 80:74, 81:71, 82:72, 83:72, 90:72, 91:71, 92:72,
+                     101:65, 102:66, 103:65, 104:66, 105:69, 106:70, 107:71, 108:72, 109:73, 110:74, 111:71, 112:72,
+                     113:77, 114:78, 115:79, 116:74, 121:85, 123:87, 124:88, 125:89, 127:71, 129:93, 130:94,
+                     131:95, 132:96, 133:97, 134:98, 135:99, 136:100, 142:138, 143:139 };
+      H[90] = [['-',8]];                                   // F held from bar 89
+      for (const k in same) if (!H[k]) H[k] = H[same[k]];
+      H[89] = [['F5',8]]; H[125] = H[89];
+      return ORDER.map(n => H[n]);
+    })(),
+    // one chord per 2/4 bar: [root, 0 minor | 1 major | 'dim' (dim7) | '7' (dom7)]
+    halfChords: (() => {
+      const C = { 1:['C',0], 2:['G',1], 3:['F#','dim'], 4:['G','7'], 5:['G','7'], 6:['C',0], 7:['G','7'], 8:['G',1],
+                  13:['G','7'], 14:['G','7'], 15:['G',1], 16:['G',1], 21:['F',0], 22:['G','7'], 23:['G','7'],
+                  144:['Bb','7'], 145:['Eb',1], 146:['Eb','7'], 147:['Ab',1] };
+      return ORDER.map(n => C[n] || (n <= 25 ? ['C',0] :
+        (n >= 85 && n <= 90) || (n >= 121 && n <= 126) ? ['Db',1] :
+        (n >= 93 && n <= 96) || (n >= 129 && n <= 132) ? ['Ab',0] :
+        (n >= 97 && n <= 100) || (n >= 133 && n <= 137) ? ['Eb',1] : ['Ab',1]));
+    })(),
+    bass: [0,null,null,null,7,null,null,null,0,null,null,null,7,null,null,null],   // march: root on 1, fifth on 2
+    drums: 'k...s...k...s.ss',                                                     // left, right, with a snare ruff
+    double: true },
+  { name: 'KRC theme (A minor)', bpm: 144,
+    chords: [['A',0],['F',1],['C',1],['G',1], ['A',0],['F',1],['E',1],['E',1],
+             ['C',1],['G',1],['A',0],['E',0], ['F',1],['C',1],['D',0],['E',1]],
+    lead: [
+      [['E5',2],['E5',1],['D5',1],['C5',2],['D5',2],['E5',4],['A4',2],['C5',2]],
+      [['F5',2],['E5',1],['D5',1],['C5',2],['A4',2],['C5',4],['-',2],['A4',2]],
+      [['G4',2],['C5',2],['E5',2],['G5',2],['F5',1],['E5',1],['D5',2],['E5',4]],
+      [['D5',2],['B4',2],['G4',2],['B4',2],['D5',6],['-',2]],
+      [['E5',2],['A5',2],['G5',1],['E5',1],['D5',2],['C5',2],['D5',2],['E5',4]],
+      [['F5',2],['A5',2],['G5',2],['F5',2],['E5',2],['D5',2],['C5',4]],
+      [['B4',2],['D5',2],['E5',2],['G#5',2],['B5',4],['A5',1],['G#5',1],['E5',2]],
+      [['E5',8],['-',4],['E4',2],['G#4',2]],
+      [['C5',2],['-',1],['C5',1],['E5',2],['G5',2],['A5',2],['G5',2],['E5',4]],
+      [['D5',2],['-',1],['D5',1],['G5',2],['B5',2],['A5',2],['G5',2],['D5',4]],
+      [['C6',4],['B5',2],['A5',2],['E5',4],['C5',2],['E5',2]],
+      [['B4',4],['D5',2],['E5',2],['G5',4],['F#5',2],['E5',2]],
+      [['A5',2],['A5',1],['G5',1],['F5',2],['A5',2],['C6',4],['A5',4]],
+      [['G5',2],['G5',1],['F5',1],['E5',2],['G5',2],['C6',4],['G5',4]],
+      [['F5',2],['E5',2],['D5',2],['F5',2],['A5',2],['F5',2],['D5',2],['F5',2]],
+      [['E5',2],['F5',1],['E5',1],['D5',2],['B4',2],['G#4',4],['B4',4]],
+    ],
+    bass: [0,null,12,null,0,null,12,null,0,null,12,null,7,null,12,null],
+    drums: 'k.h.s.h.k.h.s.h.' },
+  { name: 'Bright (D major)', bpm: 152,
+    chords: [['D',1],['A',1],['B',0],['G',1], ['D',1],['A',1],['G',1],['A',1],
+             ['G',1],['D',1],['E',0],['A',1], ['B',0],['G',1],['A',1],['D',1]],
+    lead: [
+      [['A4',2],['D5',2],['F#5',2],['A5',2],['G5',1],['F#5',1],['E5',2],['F#5',4]],
+      [['E5',2],['C#5',2],['A4',2],['C#5',2],['E5',4],['-',2],['E5',2]],
+      [['F#5',2],['D5',2],['B4',2],['D5',2],['F#5',2],['G5',1],['F#5',1],['E5',2],['D5',2]],
+      [['B4',4],['D5',2],['G5',2],['B5',4],['A5',2],['G5',2]],
+      [['A5',2],['F#5',2],['D5',2],['F#5',2],['A5',2],['B5',1],['A5',1],['F#5',4]],
+      [['E5',2],['G5',2],['F#5',2],['E5',2],['C#5',4],['A4',4]],
+      [['B4',2],['D5',2],['G5',2],['B5',2],['A5',2],['G5',2],['F#5',2],['E5',2]],
+      [['E5',6],['-',2],['A4',2],['C#5',2],['E5',2],['G5',2]],
+      [['B5',4],['A5',2],['G5',2],['D5',4],['B4',4]],
+      [['A5',4],['F#5',2],['D5',2],['A4',4],['D5',4]],
+      [['G5',2],['F#5',2],['E5',2],['B4',2],['E5',2],['G5',2],['B5',4]],
+      [['A5',2],['G5',2],['E5',2],['C#5',2],['A4',4],['C#5',2],['E5',2]],
+      [['D6',4],['C#6',2],['B5',2],['F#5',4],['D5',4]],
+      [['B5',4],['A5',2],['G5',2],['D5',4],['G5',4]],
+      [['E5',2],['F#5',2],['G5',2],['A5',2],['B5',2],['C#6',2],['A5',4]],
+      [['D6',8],['A5',2],['F#5',2],['D5',4]],
+    ],
+    bass: [0,null,7,null,12,null,7,null,0,null,7,null,12,null,7,null],
+    drums: 'k.hhs.hhk.hhs.hk' },
+  { name: 'Driving (E minor)', bpm: 136,
+    chords: [['E',0],['C',1],['G',1],['D',1], ['E',0],['C',1],['D',1],['B',1],
+             ['C',1],['D',1],['E',0],['E',0], ['A',0],['C',1],['B',1],['B',1]],
+    lead: [
+      [['B4',2],['E5',2],['G5',2],['B5',2],['A5',2],['G5',2],['F#5',2],['G5',2]],
+      [['E5',4],['G5',2],['C6',2],['B5',2],['A5',2],['G5',4]],
+      [['D5',2],['G5',2],['B5',2],['D6',2],['C6',1],['B5',1],['A5',2],['B5',4]],
+      [['A5',2],['F#5',2],['D5',2],['F#5',2],['A5',6],['-',2]],
+      [['B5',2],['-',1],['B5',1],['A5',2],['G5',2],['F#5',2],['E5',2],['G5',4]],
+      [['G5',2],['-',1],['G5',1],['F#5',2],['E5',2],['C5',2],['E5',2],['G5',4]],
+      [['F#5',2],['A5',2],['D6',2],['C6',2],['A5',2],['F#5',2],['D5',4]],
+      [['D#5',4],['F#5',2],['B5',2],['D#6',4],['B5',4]],
+      [['C6',2],['B5',2],['G5',2],['E5',2],['C6',4],['G5',4]],
+      [['D6',2],['C6',2],['A5',2],['F#5',2],['D6',4],['A5',4]],
+      [['E6',4],['D6',2],['B5',2],['G5',4],['E5',4]],
+      [['G5',2],['A5',2],['B5',2],['G5',2],['E5',8]],
+      [['A5',2],['C6',2],['E6',2],['C6',2],['A5',4],['E5',4]],
+      [['G5',2],['C6',2],['E6',2],['D6',2],['C6',4],['G5',4]],
+      [['F#5',2],['A5',2],['B5',2],['D#6',2],['F#6',4],['D#6',4]],
+      [['B5',8],['-',4],['B4',2],['D#5',2]],
+    ],
+    bass: [0,null,0,0,12,null,0,0,0,null,0,0,7,null,12,12],      // galloping
+    drums: 'k.h.s.hkk.h.s.hh',
+    double: true },                                               // lead doubled an octave lower
 ];
-const SONG_STEPS = LEAD.length * 16, LEAD_AT = {};
-LEAD.forEach((bar, b) => { let st = b * 16; for (const [n, len] of bar) { if (n !== '-') LEAD_AT[st] = [midi(n), len]; st += len; } });
-let musicOn = TRUE, mStep = 0, mNextT = 0;
+for (const T of TUNES) {                       // precompute: steps per loop and where each lead note starts
+  const bars = T.half || T.lead, bl = T.half ? 8 : 16;
+  if (T.half) T.chords = T.halfChords;
+  T.steps = bars.length * bl; T.loop = (T.loopFromHalf || 0) * 8; T.at = {};   // after the end, jump back to T.loop
+  let last = null;
+  bars.forEach((bar, b) => {
+    let st = b * bl;
+    bar.forEach(([n, len], i) => {
+      if (n !== '-') { const k = Math.floor(st + 1e-6); last = [midi(n), len, st - k]; (T.at[k] = T.at[k] || []).push(last); }
+      else if (T.half && last && i === 0) last[1] += len;           // '-' opening a bar ties the note held over the barline
+      else last = null;
+      st += len;
+    });
+  });
+}
+let musicOn = TRUE, mStep = 0, mNextT = 0, tune = TUNES[0];
 try { musicOn = localStorage.getItem('krc.jumpingjack.music') !== '0'; } catch (e) {}
+function setTune(lvl) { tune = TUNES[(Math.max(1, lvl) - 1) % TUNES.length]; mStep = 0; mNextT = 0; }
 
-function musicStep(step, t, bus) {
-  const bar = Math.floor(step / 16), s = step % 16, [root, major] = CHORDS[bar];
-  const r = midi(root + '2'), triad = [0, major ? 4 : 3, 7];
-  const ev = LEAD_AT[step];                                          // lead: square + gentle vibrato
-  if (ev) tone(t, ev[1] * S16 * 0.92, hz(ev[0]), hz(ev[0]), 0.55, 'square', 5.5, hz(ev[0]) * 0.006, bus);
-  if (s % 2 === 0) {                                                 // bass: bouncy octave pattern
-    const pat = [0, 12, 0, 12, 0, 12, 7, 12][s / 2];
-    tone(t, S16 * 1.6, hz(r + pat), hz(r + pat), 0.6, 'square', 0, 0, bus);
+function musicStep(step, t, bus, T = tune) {
+  const S16 = 60 / T.bpm / 4;
+  const s = step % 16, [root, q] = T.chords[Math.floor(step * T.chords.length / T.steps)];   // chords per bar or per half bar
+  const r = midi(root + '2'), triad = q === 'dim' ? [0, 3, 6, 9] : q === '7' ? [0, 4, 7, 10] : [0, q ? 4 : 3, 7];
+  for (const ev of T.at[step] || []) {                                // lead: square + gentle vibrato
+    const tt = t + ev[2] * S16, d = ev[1] * S16 * 0.92;               // ev[2]: offset inside the step (triplets)
+    tone(tt, d, hz(ev[0]), hz(ev[0]), 0.55, 'square', 5.5, hz(ev[0]) * 0.006, bus);
+    if (T.double) tone(tt, d, hz(ev[0] - 12), hz(ev[0] - 12), 0.25, 'triangle', 5.5, hz(ev[0] - 12) * 0.006, bus);
   }
-  if (s % 4 === 0) {                                                 // the YM trademark: fast chord arpeggio
+  const b = T.bass[s];                                                // bass
+  if (b !== null && b !== undefined) {
+    const len = T.bass[(s + 1) % 16] === null ? 1.6 : 0.85;
+    const bb = b === 7 ? triad[2] : b;                                  // 'fifth' follows the chord (dim7 → b5)
+    tone(t, S16 * len, hz(r + bb), hz(r + bb), 0.6, 'square', 0, 0, bus);
+  }
+  if (s % 4 === 0) {                                                  // the YM trademark: fast chord arpeggio
     const o = AC.createOscillator(), g = AC.createGain(), dur = 4 * S16;
     o.type = 'square';
-    for (let i = 0, tt = t; tt < t + dur; i++, tt += 0.025) o.frequency.setValueAtTime(hz(r + 24 + triad[i % 3]), tt);
+    for (let i = 0, tt = t; tt < t + dur; i++, tt += 0.025) o.frequency.setValueAtTime(hz(r + 24 + triad[i % triad.length]), tt);
     env(g, t, 0.22, dur * 0.95); o.connect(g).connect(bus); o.start(t); o.stop(t + dur);
   }
-  if (s === 0 || s === 8) { tone(t, 0.09, 150, 45, 0.7, 'square', 0, 0, bus); noise(t, 0.03, 0.35, 'lowpass', 400, 1, bus); }  // kick
-  if (s === 4 || s === 12) noise(t, 0.09, 0.45, 'bandpass', 1800, 0.8, bus);                                                  // snare
-  if (s % 4 === 2) noise(t, 0.02, 0.25, 'highpass', 7000, 1, bus);                                                             // hi-hat
+  const d = T.drums[s];
+  if (d === 'k') { tone(t, 0.09, 150, 45, 0.7, 'square', 0, 0, bus); noise(t, 0.03, 0.35, 'lowpass', 400, 1, bus); }
+  else if (d === 's') noise(t, 0.09, 0.45, 'bandpass', 1800, 0.8, bus);
+  else if (d === 'h') noise(t, 0.02, 0.25, 'highpass', 7000, 1, bus);
 }
 const musicPlaying = () => musicOn && AC && musicBus && AC.state === 'running' && hidden && !helpflag && !overflag && level > 0;
 setInterval(() => {                                                  // look-ahead scheduler
   if (!musicPlaying() || AC.currentTime < musicHold) { mNextT = 0; return; }
-  const now = AC.currentTime;
+  const now = AC.currentTime, S16 = 60 / tune.bpm / 4;
   if (mNextT < now) mNextT = now + 0.05;
-  try { while (mNextT < now + 0.25) { musicStep(mStep, mNextT, musicBus); mStep = (mStep + 1) % SONG_STEPS; mNextT += S16; } } catch (e) {}
+  try { while (mNextT < now + 0.25) { musicStep(mStep, mNextT, musicBus); if (++mStep >= tune.steps) mStep = tune.loop; mNextT += S16; } } catch (e) {}
 }, 40);
 
 const NO_CLICK = new Set(['Shift','Control','Alt','Meta','CapsLock','OS','Fn','AltGraph']);
